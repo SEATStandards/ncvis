@@ -592,6 +592,9 @@ void wxNcVisFrame::OpenFiles(
 	vecCommonLatVarNames.push_back("latCell");
 	vecCommonLatVarNames.push_back("mesh_node_y");
 
+	std::map<std::string, std::string> mapUnstructDimLonCandidates;
+	std::map<std::string, std::string> mapUnstructDimLatCandidates;
+
 	// Enumerate all variables, recording dimension variables
 	for (size_t f = 0; f < vecFilenames.size(); f++) {
 		NcFile * pfile = new NcFile(vecFilenames[f].c_str());
@@ -645,52 +648,51 @@ void wxNcVisFrame::OpenFiles(
 			// Check if this variable is longitude or latitude
 			} else if (sVarDims == 1) {
 
+				bool fIsLon = false;
+				bool fIsLat = false;
+				for (int i = 0; i < vecCommonLonVarNames.size(); i++) {
+					if (vecCommonLonVarNames[i] == var->name()) {
+						fIsLon = true;
+						break;
+					}
+				}
+				for (int i = 0; i < vecCommonLatVarNames.size(); i++) {
+					if (vecCommonLatVarNames[i] == var->name()) {
+						fIsLat = true;
+						break;
+					}
+				}
+				if (attStandardName != NULL) {
+					fIsLon = fIsLon || (strStandardLonName == attStandardName->as_string(0));
+					fIsLat = fIsLat || (strStandardLatName == attStandardName->as_string(0));
+				} else if (attLongName != NULL) {
+					fIsLon = fIsLon || (strStandardLonName == attLongName->as_string(0));
+					fIsLat = fIsLat || (strStandardLatName == attLongName->as_string(0));
+				}
+
 				if (m_strLonVarNameOverride == var->name()) {
 					m_strLonVarName = m_strLonVarNameOverride;
 				}
-				if (m_strLonVarName == "") {
-					for (int i = 0; i < vecCommonLonVarNames.size(); i++) {
-						if (vecCommonLonVarNames[i] == var->name()) {
-							m_strLonVarName = var->name();
-							break;
-						}
-					}
-				}
-				if (m_strLonVarName == "") {
-					if (attStandardName != NULL) {
-						if (strStandardLonName == attStandardName->as_string(0)) {
-							m_strLonVarName = var->name();
-						}
-					} else {
-						if (attLongName != NULL) {
-							if (strStandardLonName == attLongName->as_string(0)) {
-								m_strLonVarName = var->name();
-							}
-						}
-					}
+				if ((m_strLonVarName == "") && fIsLon) {
+					m_strLonVarName = var->name();
 				}
 				if (m_strLatVarNameOverride == var->name()) {
 					m_strLatVarName = m_strLatVarNameOverride;
 				}
-				if (m_strLatVarName == "") {
-					for (int i = 0; i < vecCommonLatVarNames.size(); i++) {
-						if (vecCommonLatVarNames[i] == var->name()) {
-							m_strLatVarName = var->name();
-							break;
-						}
-					}
+				if ((m_strLatVarName == "") && fIsLat) {
+					m_strLatVarName = var->name();
 				}
-				if (m_strLatVarName == "") {
-					if (attStandardName != NULL) {
-						if (strStandardLatName == attStandardName->as_string(0)) {
-							m_strLatVarName = var->name();
-						}
-					} else {
-						if (attLongName != NULL) {
-							if (strStandardLatName == attLongName->as_string(0)) {
-								m_strLatVarName = var->name();
-							}
-						}
+
+				// Record candidate coordinates on each unstructured dimension
+				std::string strDim0Name(var->get_dim(0)->name());
+				if (strDim0Name != var->name()) {
+					if (fIsLon) {
+						mapUnstructDimLonCandidates.insert(
+							std::pair<std::string, std::string>(strDim0Name, var->name()));
+					}
+					if (fIsLat) {
+						mapUnstructDimLatCandidates.insert(
+							std::pair<std::string, std::string>(strDim0Name, var->name()));
 					}
 				}
 
@@ -835,6 +837,40 @@ void wxNcVisFrame::OpenFiles(
 	// Remove dimension variables from the variable name map
 	for (auto it = m_mapDimData.begin(); it != m_mapDimData.end(); it++) {
 		m_mapVarNames[1].erase(it->first);
+	}
+
+	// Pair up longitude/latitude coordinates that share an unstructured dimension
+	if ((m_strLonVarNameOverride == "") && (m_strLatVarNameOverride == "")) {
+		for (auto itLon = mapUnstructDimLonCandidates.begin(); itLon != mapUnstructDimLonCandidates.end(); itLon++) {
+			auto itLat = mapUnstructDimLatCandidates.find(itLon->first);
+			if ((itLat == mapUnstructDimLatCandidates.end()) || (itLon->second == itLat->second)) {
+				continue;
+			}
+			if (m_mapDimData.find(itLon->second) != m_mapDimData.end()) {
+				continue;
+			}
+			m_mapUnstructDimLonLat.insert(
+				std::pair<std::string, std::pair<std::string, std::string> >(
+					itLon->first,
+					std::pair<std::string, std::string>(itLon->second, itLat->second)));
+		}
+
+		if (m_mapUnstructDimLonLat.size() > 1) {
+			std::cout << "Found " << m_mapUnstructDimLonLat.size() << " unstructured dimensions:";
+			for (auto it = m_mapUnstructDimLonLat.begin(); it != m_mapUnstructDimLonLat.end(); it++) {
+				std::cout << " " << it->first << " (" << it->second.first << ", " << it->second.second << ")";
+			}
+			std::cout << std::endl;
+			std::cout << "Coordinates will be selected based on the dimensions of each variable" << std::endl;
+		}
+
+		// Ensure the default longitude and latitude share a dimension
+		if ((m_strDefaultUnstructDimName == "-") && (m_mapUnstructDimLonLat.size() > 0)) {
+			auto it = m_mapUnstructDimLonLat.begin();
+			m_strDefaultUnstructDimName = it->first;
+			m_strLonVarName = it->second.first;
+			m_strLatVarName = it->second.second;
+		}
 	}
 
 	// Assuming a default unstructured dim name has been identified, set it as the unstructured dim
@@ -2713,6 +2749,29 @@ void wxNcVisFrame::OnVariableSelected(
 				m_strUnstructDimName = m_strDefaultUnstructDimName;
 				fReinitializeGridDataSampler = true;
 			}
+
+			// Select the longitude/latitude pair on this variable's unstructured dimension
+			for (int d = 0; d < m_varActive->num_dims(); d++) {
+				auto itLonLat = m_mapUnstructDimLonLat.find(m_varActive->get_dim(d)->name());
+				if (itLonLat == m_mapUnstructDimLonLat.end()) {
+					continue;
+				}
+				if ((m_strUnstructDimName != itLonLat->first) ||
+				    (m_strLonVarName != itLonLat->second.first) ||
+				    (m_strLatVarName != itLonLat->second.second)
+				) {
+					m_strUnstructDimName = itLonLat->first;
+					m_strLonVarName = itLonLat->second.first;
+					m_strLatVarName = itLonLat->second.second;
+					Announce("Using unstructured dim %s with coordinates %s, %s",
+						m_strUnstructDimName.c_str(),
+						m_strLonVarName.c_str(),
+						m_strLatVarName.c_str());
+					InitializeGridDataSampler();
+					fReinitializeGridDataSampler = false;
+				}
+				break;
+			}
 		}
 	}
 
@@ -3357,7 +3416,11 @@ void wxNcVisFrame::OnSamplerCombo(wxCommandEvent & event) {
 
 	m_egdsoption = (GridDataSamplerOption)(iSamplerSelection);
 
-	if ((m_egdsoption == GridDataSamplerOption_QuadTree) && (!m_gdsqt.IsInitialized())) {
+	// Samplers may have been built for another unstructured dimension
+	if (m_mapUnstructDimLonLat.size() > 1) {
+		InitializeGridDataSampler();
+
+	} else if ((m_egdsoption == GridDataSamplerOption_QuadTree) && (!m_gdsqt.IsInitialized())) {
 		InitializeGridDataSampler();
 	}
 	if ((m_egdsoption == GridDataSamplerOption_CubedSphereQuadTree) && (!m_gdscsqt.IsInitialized())) {

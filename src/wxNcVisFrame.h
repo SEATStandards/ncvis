@@ -690,6 +690,11 @@ private:
 	std::string m_strDefaultUnstructDimName;
 
 	///	<summary>
+	///		Map from unstructured dimension name to its (longitude, latitude) variable names.
+	///	</summary>
+	std::map<std::string, std::pair<std::string, std::string> > m_mapUnstructDimLonLat;
+
+	///	<summary>
 	///		NetCDF variable currently loaded.
 	///	</summary>
 	NcVar * m_varActive;
