@@ -3416,7 +3416,11 @@ void wxNcVisFrame::OnSamplerCombo(wxCommandEvent & event) {
 
 	m_egdsoption = (GridDataSamplerOption)(iSamplerSelection);
 
-	if ((m_egdsoption == GridDataSamplerOption_QuadTree) && (!m_gdsqt.IsInitialized())) {
+	// Samplers may have been built for another unstructured dimension
+	if (m_mapUnstructDimLonLat.size() > 1) {
+		InitializeGridDataSampler();
+
+	} else if ((m_egdsoption == GridDataSamplerOption_QuadTree) && (!m_gdsqt.IsInitialized())) {
 		InitializeGridDataSampler();
 	}
 	if ((m_egdsoption == GridDataSamplerOption_CubedSphereQuadTree) && (!m_gdscsqt.IsInitialized())) {
